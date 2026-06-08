@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Symphony of Air - Hand-Tracking Theremin</title>
+    
+    <!-- Tailwind CSS for high-fidelity UI styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- FontAwesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- MediaPipe Hands CDN Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            font-family: 'Rajdhani', sans-serif;
+            background: radial-gradient(circle at center, #111827 0%, #030712 100%);
+        }
+        .retro-title {
+            font-family: 'Orbitron', sans-serif;
+        }
+        /* Custom neon glows */
+        .glow-cyan {
+            box-shadow: 0 0 15px rgba(6, 182, 212, 0.4);
+        }
+        .glow-fuchsia {
+            box-shadow: 0 0 15px rgba(217, 70, 239, 0.4);
+        }
+        /* Hide camera video element, we draw it mirrored onto a canvas */
+        #webcam {
+            transform: scaleX(-1);
+            display: none;
+        }
+        /* Grid background effect */
+        .bg-grid {
+            background-size: 40px 40px;
+            background-image: linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+                              linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+        }
+    </style>
+</head>
+<body class="min-h-screen text-slate-100 flex flex-col justify-between overflow-x-hidden bg-grid">
+
+    <!-- Header section -->
+    <header class="border-b border-slate-800 bg-slate-950/80 backdrop-blur-md py-4 px-6 relative z-10">
+        <div class="max-w-7xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-4">
+            <div class="flex items-center gap-3">
+                <div class="h-10 w-10 rounded-lg bg-gradient-to-tr from-fuchsia-600 to-cyan-500 flex items-center justify-center shadow-lg animate-pulse">
+                    <i class="fa-solid fa-wave-square text-white text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="retro-title text-xl sm:text-2xl font-black tracking-widest bg-clip-text text-transparent bg-gradient-to-r from-cyan-400 via-pink-400 to-fuchsia-500">
+                        AETHER THEREMIN
+                    </h1>
+                    <p class="text-xs text-cyan-400/80 tracking-wider font-semibold uppercase">Spatial Hand-Tracking Synthesizer</p>
+                </div>
+            </div>
+            
+            <div class="flex items-center gap-3">
+                <span id="status-indicator" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-900 border border-slate-800 text-slate-400">
+                    <span class="h-2 w-2 rounded-full bg-red-500 animate-ping"></span>
+                    Synthesizer Offline
+                </span>
+                <button id="help-btn" class="p-2 text-slate-400 hover:text-white transition bg-slate-900 border border-slate-800 rounded-lg" title="Show Instructions">
+                    <i class="fa-solid fa-circle-question text-lg"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch relative z-10">
+        
+        <!-- Interactive Canvas Stage (9 cols on wide screens) -->
+        <section class="lg:col-span-8 flex flex-col gap-4">
+            <div class="relative flex-1 bg-slate-950 rounded-2xl border border-slate-800 overflow-hidden flex flex-col items-center justify-center min-h-[400px] sm:min-h-[500px] shadow-2xl group">
+                <!-- Video/Canvas Container -->
+                <div class="absolute inset-0 w-full h-full flex items-center justify-center">
+                    <!-- Mirrored canvas that draws camera and interactive HUD, audio layers -->
+                    <canvas id="stage-canvas" class="w-full h-full object-cover transition-opacity duration-500 opacity-60"></canvas>
+                </div>
+
+                <!-- Web Camera Source -->
+                <video id="webcam" autoplay playsinline muted></video>
+
+                <!-- Initial Setup Overlay -->
+                <div id="setup-overlay" class="absolute inset-0 bg-slate-950/95 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-20 transition-all duration-500">
+                    <div class="max-w-md space-y-6">
+                        <div class="mx-auto w-24 h-24 rounded-full bg-cyan-950/50 border border-cyan-500/50 flex items-center justify-center text-cyan-400 glow-cyan animate-bounce">
+                            <i class="fa-solid fa-hand text-4xl"></i>
+                        </div>
+                        <h2 class="retro-title text-2xl font-bold tracking-wider">INITIALIZE SYNTHESIZER</h2>
+                        <p class="text-slate-400 text-sm leading-relaxed">
+                            This app utilizes your webcam to track hands in real time, converting gestures directly into spacey synth audio. Please allow webcam permission and click the start button below.
+                        </p>
+                        
+                        <div class="bg-amber-950/40 border border-amber-500/30 rounded-lg p-3 text-left">
+                            <p class="text-amber-400 text-xs flex items-start gap-2 leading-normal">
+                                <i class="fa-solid fa-triangle-exclamation mt-0.5 shrink-0"></i>
+                                <span><strong>Volume Warning:</strong> Start with your system volume low to test the feedback loop. Unmute the synth using the control panel.</span>
+                            </p>
+                        </div>
+
+                        <button id="start-btn" class="w-full py-4 bg-gradient-to-r from-cyan-500 to-fuchsia-600 hover:from-cyan-400 hover:to-fuchsia-500 text-white font-bold rounded-xl shadow-lg shadow-fuchsia-500/20 tracking-wider text-lg transition duration-300 transform active:scale-95 flex items-center justify-center gap-3">
+                            <i class="fa-solid fa-power-off"></i>
+                            ACTIVATE AIR-SYNTH
+                        </button>
+                        
+                        <div id="loading-spinner" class="hidden flex-col items-center gap-3">
+                            <div class="h-8 w-8 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin"></div>
+                            <span class="text-xs text-cyan-400 tracking-widest font-semibold">LOADING NEURAL TRACKING MODEL...</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Active HUD elements overlaid dynamically -->
+                <div id="playback-hud" class="absolute top-4 left-4 right-4 flex justify-between items-center pointer-events-none opacity-0 transition-opacity duration-300">
+                    <div class="bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-700/50 text-xs flex items-center gap-3">
+                        <span class="text-cyan-400 font-bold uppercase tracking-wider">Right Hand:</span>
+                        <span class="text-slate-300" id="hud-frequency">--- Hz</span>
+                        <span class="text-slate-400 font-semibold" id="hud-note">Note: -</span>
+                    </div>
+                    <div class="bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-lg border border-slate-700/50 text-xs flex items-center gap-3">
+                        <span class="text-fuchsia-400 font-bold uppercase tracking-wider">Left Hand:</span>
+                        <span class="text-slate-300" id="hud-volume">Volume: 0%</span>
+                        <span class="text-slate-400 font-semibold" id="hud-cutoff">Tone: -</span>
+                    </div>
+                </div>
+                
+                <!-- Hand loss notice -->
+                <div id="no-hand-alert" class="absolute bottom-6 bg-slate-950/90 border border-slate-800 text-slate-400 px-6 py-2.5 rounded-full text-sm font-semibold tracking-wide pointer-events-none transition-all duration-300 opacity-0 transform translate-y-2 flex items-center gap-2">
+                    <i class="fa-solid fa-eye-slash text-fuchsia-500 animate-pulse"></i>
+                    Hold hands in camera frame to play sound!
+                </div>
+            </div>
+
+            <!-- Waveform Oscilloscope Visualizer -->
+            <div class="bg-slate-950/80 rounded-xl border border-slate-800 p-4 h-28 flex flex-col justify-between">
+                <div class="flex justify-between items-center text-xs tracking-wider font-semibold text-slate-400 mb-2">
+                    <span>LIVE OSCILLOSCOPE</span>
+                    <span id="wave-mode-indicator" class="text-cyan-400 uppercase">Sine Wave Output</span>
+                </div>
+                <div class="flex-1 relative">
+                    <canvas id="oscilloscope" class="w-full h-full absolute inset-0"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Synth Controls / Calibration Panel (4 cols) -->
+        <aside class="lg:col-span-4 flex flex-col gap-6">
+            
+            <!-- Sound Presets & Waveform Selection -->
+            <div class="bg-slate-950/75 backdrop-blur-sm rounded-xl border border-slate-800 p-5 flex flex-col gap-4">
+                <h3 class="retro-title text-sm font-bold text-slate-200 tracking-wider flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                    <i class="fa-solid fa-sliders text-cyan-400"></i>
+                    WAVEFORM / TIMBRE
+                </h3>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <button data-wave="sine" class="wave-btn active py-2.5 rounded-lg border border-cyan-500 bg-cyan-950/20 text-cyan-400 text-xs font-bold transition flex flex-col items-center gap-1">
+                        <svg class="h-5 w-10 stroke-current text-cyan-400" viewBox="0 0 40 20" fill="none">
+                            <path d="M0 10 Q10 0 20 10 T40 10" stroke-width="2"/>
+                        </svg>
+                        SINE
+                    </button>
+                    <button data-wave="triangle" class="wave-btn py-2.5 rounded-lg border border-slate-800 hover:border-slate-700 bg-slate-900/50 text-slate-400 hover:text-white text-xs font-bold transition flex flex-col items-center gap-1">
+                        <svg class="h-5 w-10 stroke-current" viewBox="0 0 40 20" fill="none">
+                            <path d="M0 10 L10 2 L30 18 L40 10" stroke-width="2"/>
+                        </svg>
+                        TRIANGLE
+                    </button>
+                    <button data-wave="sawtooth" class="wave-btn py-2.5 rounded-lg border border-slate-800 hover:border-slate-700 bg-slate-900/50 text-slate-400 hover:text-white text-xs font-bold transition flex flex-col items-center gap-1">
+                        <svg class="h-5 w-10 stroke-current" viewBox="0 0 40 20" fill="none">
+                            <path d="M0 18 L20 2 L20 18 L40 2" stroke-width="2"/>
+                        </svg>
+                        SAWTOOTH
+                    </button>
+                    <button data-wave="square" class="wave-btn py-2.5 rounded-lg border border-slate-800 hover:border-slate-700 bg-slate-900/50 text-slate-400 hover:text-white text-xs font-bold transition flex flex-col items-center gap-1">
+                        <svg class="h-5 w-10 stroke-current" viewBox="0 0 40 20" fill="none">
+                            <path d="M0 18 L10 18 L10 2 L30 2 L30 18 L40 18" stroke-width="2"/>
+                        </svg>
+                        SQUARE
+                    </button>
+                </div>
+            </div>
+
+            <!-- Spatial Effects Panel -->
+            <div class="bg-slate-950/75 backdrop-blur-sm rounded-xl border border-slate-800 p-5 flex flex-col gap-4">
+                <h3 class="retro-title text-sm font-bold text-slate-200 tracking-wider flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                    <i class="fa-solid fa-arrows-spin text-fuchsia-500 animate-spin-slow"></i>
+                    AURA EFFECTS
+                </h3>
+
+                <!-- Delay / Feedback Space Echo -->
+                <div class="space-y-2">
+                    <div class="flex justify-between items-center">
+                        <label class="text-xs font-semibold text-slate-300 uppercase">Analog Tape Delay (Echo)</label>
+                        <span id="delay-val" class="text-xs font-semibold text-fuchsia-400">0.3s</span>
+                    </div>
+                    <input type="range" id="delay-time-slider" min="0" max="1" step="0.05" value="0.3" class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-fuchsia-500">
+                </div>
+
+                <!-- Resonant Filter Settings -->
+                <div class="space-y-2">
+                    <div class="flex justify-between items-center">
+                        <label class="text-xs font-semibold text-slate-300 uppercase">Filter Resonance (Q)</label>
+                        <span id="filter-q-val" class="text-xs font-semibold text-fuchsia-400">5.0</span>
+                    </div>
+                    <input type="range" id="filter-q-slider" min="1" max="25" step="0.5" value="5.0" class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-fuchsia-500">
+                </div>
+
+                <!-- Synth Portamento/Glide -->
+                <div class="space-y-2">
+                    <div class="flex justify-between items-center">
+                        <label class="text-xs font-semibold text-slate-300 uppercase">Glide Speed (Portamento)</label>
+                        <span id="glide-val" class="text-xs font-semibold text-fuchsia-400">50ms</span>
+                    </div>
+                    <input type="range" id="glide-slider" min="5" max="300" step="5" value="50" class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-fuchsia-500">
+                </div>
+
+                <!-- Vibrato Modulation -->
+                <div class="space-y-2">
+                    <div class="flex justify-between items-center">
+                        <label class="text-xs font-semibold text-slate-300 uppercase">Organic Vibrato Depth</label>
+                        <span id="vibrato-val" class="text-xs font-semibold text-fuchsia-400">Low</span>
+                    </div>
+                    <input type="range" id="vibrato-slider" min="0" max="10" step="0.5" value="2.5" class="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-fuchsia-500">
+                </div>
+            </div>
+
+            <!-- Pitch Calibration Grid Options -->
+            <div class="bg-slate-950/75 backdrop-blur-sm rounded-xl border border-slate-800 p-5 flex flex-col gap-4">
+                <h3 class="retro-title text-sm font-bold text-slate-200 tracking-wider flex items-center gap-2 border-b border-slate-800 pb-2.5">
+                    <i class="fa-solid fa-music text-emerald-400"></i>
+                    SCALE LOCK / TUNING
+                </h3>
+
+                <div class="space-y-3">
+                    <div>
+                        <label class="text-xs font-semibold text-slate-400 uppercase block mb-1">Interactive Tuning Grid</label>
+                        <select id="scale-selector" class="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-cyan-500">
+                            <option value="chromatic">Chromatic (All Notes)</option>
+                            <option value="major">C Major (Happy / Classical)</option>
+                            <option value="minor">C Minor (Mysterious / Cyberpunk)</option>
+                            <option value="pentatonic">Pentatonic (Always Harmonious)</option>
+                        </select>
+                    </div>
+
+                    <!-- Mute / Master Volume Safety -->
+                    <div class="flex justify-between items-center p-3 rounded-lg bg-slate-900/50 border border-slate-800">
+                        <div class="flex flex-col">
+                            <span class="text-xs font-bold text-slate-200 uppercase">Master Volume Limiter</span>
+                            <span class="text-[10px] text-slate-400">Protects headphones/ears</span>
+                        </div>
+                        <input type="range" id="master-gain" min="0" max="1" step="0.05" value="0.7" class="w-24 h-1 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-400">
+                    </div>
+                </div>
+            </div>
+            
+        </aside>
+    </main>
+
+    <!-- Modal Info Panel -->
+    <div id="instructions-modal" class="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 transition-all duration-300 opacity-0 pointer-events-none">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl relative">
+            <button id="close-modal-btn" class="absolute top-4 right-4 text-slate-400 hover:text-white transition">
+                <i class="fa-solid fa-xmark text-xl"></i>
+            </button>
+            
+            <h3 class="retro-title text-xl font-bold text-cyan-400 flex items-center gap-2">
+                <i class="fa-solid fa-music"></i> How to Play the Aether Theremin
+            </h3>
+            
+            <div class="space-y-3 text-slate-300 text-sm leading-relaxed">
+                <p>
+                    A traditional Theremin is played without touching it. This neural version works exactly the same way using your camera!
+                </p>
+                
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                    <div class="p-3 rounded-lg bg-cyan-950/30 border border-cyan-500/20">
+                        <h4 class="text-cyan-400 font-bold text-xs uppercase mb-1">👉 Right Hand (Pitch)</h4>
+                        <ul class="text-xs space-y-1 text-slate-400">
+                            <li>• <strong>X-Axis (Left-Right)</strong>: Controls Pitch. Sweep horizontally to change notes.</li>
+                            <li>• <strong>Y-Axis (Up-Down)</strong>: Controls filter warmth (Tone). Raise hand higher to open filter.</li>
+                        </ul>
+                    </div>
+                    <div class="p-3 rounded-lg bg-fuchsia-950/30 border border-fuchsia-500/20">
+                        <h4 class="text-fuchsia-400 font-bold text-xs uppercase mb-1">👈 Left Hand (Volume)</h4>
+                        <ul class="text-xs space-y-1 text-slate-400">
+                            <li>• <strong>Y-Axis (Up-Down)</strong>: Controls master volume. Keep hand high for max sound, drop it low to fade out.</li>
+                            <li>• <strong>X-Axis (Left-Right)</strong>: Controls echo duration.</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="p-3 bg-slate-950/60 border border-slate-800 rounded-lg text-xs space-y-1.5">
+                    <h4 class="font-bold text-emerald-400 uppercase">TIPS FOR THE BEST EXPERIENCE:</h4>
+                    <p>1. Make sure your environment is well-lit so neural tracking is stable.</p>
+                    <p>2. Keep your camera still. Stand 2 to 5 feet back so both hands are fully in view.</p>
+                    <p>3. If tracking seems jumpy, adjust tracking confidence thresholds inside the console.</p>
+                </div>
+            </div>
+
+            <button id="modal-ack-btn" class="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-lg text-xs tracking-wider uppercase transition">
+                Let's Play!
+            </button>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="border-t border-slate-900 bg-slate-950/60 py-3 px-6 text-center text-xs text-slate-500 relative z-10">
+        <div class="max-w-7xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-2">
+            <span>Built with Web Audio API & MediaPipe Solutions</span>
+            <span class="flex items-center gap-3">
+                <span class="flex items-center gap-1"><i class="fa-solid fa-camera"></i> Tracking Active</span>
+                <span class="flex items-center gap-1 text-cyan-400"><i class="fa-solid fa-check-double"></i> 60FPS Audio Sync</span>
+            </span>
+        </div>
+    </footer>
+
+    <script>
+        // Core variables
+        let audioCtx = null;
+        let mainOsc = null;
+        let subOsc = null;
+        let volumeNode = null;
+        let filterNode = null;
+        let delayNode = null;
+        let feedbackNode = null;
+        let analyser = null;
+        let isSynthActive = false;
+        
+        let mediaPipeHands = null;
+        let cameraUtils = null;
+
+        // Visual Canvas Setup
+        const canvas = document.getElementById('stage-canvas');
+        const ctx = canvas.getContext('2d');
+        const videoElement = document.getElementById('webcam');
+        const setupOverlay = document.getElementById('setup-overlay');
+        const playbackHud = document.getElementById('playback-hud');
+        const loadingSpinner = document.getElementById('loading-spinner');
+        const startBtn = document.getElementById('start-btn');
+        const statusIndicator = document.getElementById('status-indicator');
+        const noHandAlert = document.getElementById('no-hand-alert');
+
+        // Oscilloscope Canvas Setup
+        const oscCanvas = document.getElementById('oscilloscope');
+        const oscCtx = oscCanvas.getContext('2d');
+
+        // Settings / UI state variables
+        let selectedWave = 'sine';
+        let filterQ = 5.0;
+        let delayFeedbackAmount = 0.3;
+        let glideSpeed = 50; // milliseconds
+        let vibratoAmount = 2.5;
+        let currentScale = 'chromatic';
+        let masterGainLimit = 0.7;
+
+        // Current actual output frequencies/volumes for smoothing
+        let currentFreq = 440;
+        let targetFreq = 440;
+        let currentVol = 0.0;
+        let targetVol = 0.0;
+
+        // Interactive notes layout (C3 = 130.81Hz to C6 = 1046.50Hz)
+        const FREQ_MIN = 130.81;
+        const FREQ_MAX = 1046.50;
+
+        // Scale notes arrays (Chromatic, Major, Minor, Pentatonic)
+        // Values represent indices in equal-temperament scale relative to C
+        const SCALES = {
+            chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+            major: [0, 2, 4, 5, 7, 9, 11],
+            minor: [0, 2, 3, 5, 7, 8, 10],
+            pentatonic: [0, 2, 4, 7, 9]
+        };
+
+        const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+        // Document Ready Entry point
+        window.addEventListener('load', () => {
+            initUIListeners();
+            initOscilloscopeResize();
+        });
+
+        // ----------------- SYNTH ENGINE -----------------
+        function initAudio() {
+            // Initialize Web Audio API
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            
+            // Primary Synth Wave
+            mainOsc = audioCtx.createOscillator();
+            mainOsc.type = selectedWave;
+            mainOsc.frequency.setValueAtTime(440, audioCtx.currentTime);
+
+            // Resonant Biquad Filter (Simulates warm vintage voltage filters)
+            filterNode = audioCtx.createBiquadFilter();
+            filterNode.type = 'lowpass';
+            filterNode.frequency.setValueAtTime(2000, audioCtx.currentTime);
+            filterNode.Q.setValueAtTime(filterQ, audioCtx.currentTime);
+
+            // Tape Delay Effect Loop
+            delayNode = audioCtx.createDelay(2.0); // max delay 2s
+            delayNode.delayTime.setValueAtTime(0.3, audioCtx.currentTime);
+            
+            feedbackNode = audioCtx.createGain();
+            feedbackNode.gain.setValueAtTime(delayFeedbackAmount, audioCtx.currentTime);
+
+            // Connect Delay Feedback Loop
+            delayNode.connect(feedbackNode);
+            feedbackNode.connect(delayNode);
+
+            // Volume Control Node
+            volumeNode = audioCtx.createGain();
+            volumeNode.gain.setValueAtTime(0, audioCtx.currentTime); // start silent
+
+            // Wave Analyzer for Oscilloscope
+            analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 1024;
+
+            // Master Limiter to protect speakers/ears
+            const masterGainNode = audioCtx.createGain();
+            masterGainNode.gain.setValueAtTime(masterGainLimit, audioCtx.currentTime);
+
+            // Audio Routing:
+            // Osc -> Filter -> Dry Path -> Volume -> Analyzer -> Output
+            //               -> Delay Loop (Wet) -> Volume -> Analyzer -> Output
+            mainOsc.connect(filterNode);
+            
+            // Dry route
+            filterNode.connect(volumeNode);
+            
+            // Wet route (delay)
+            filterNode.connect(delayNode);
+            delayNode.connect(volumeNode);
+
+            volumeNode.connect(masterGainNode);
+            masterGainNode.connect(analyser);
+            analyser.connect(audioCtx.destination);
+
+            // Start Oscillator
+            mainOsc.start(0);
+        }
+
+        function updateSynthParams(pitchHand, volumeHand) {
+            if (!audioCtx) return;
+
+            // Handle Volume & Echo Control (Left Hand)
+            if (volumeHand) {
+                // Y-coordinate controls Volume (higher up = higher volume in standard view, 
+                // normalized coordinate system 0 is top, 1 is bottom)
+                const volY = 1.0 - volumeHand.y; // invert so higher hand height is louder
+                const volMapped = Math.max(0.0, Math.min(1.0, volY));
+                
+                // Low-pass smooth target volume changes
+                targetVol = volMapped;
+
+                // X-coordinate controls Delay Time or Delay Feedback
+                const delayX = volumeHand.x; // left to right
+                const delayMapped = Math.max(0.05, Math.min(0.8, delayX));
+                
+                // Apply values smoothly
+                const timeConstant = glideSpeed / 1000;
+                volumeNode.gain.setTargetAtTime(targetVol, audioCtx.currentTime, timeConstant);
+                feedbackNode.gain.setTargetAtTime(delayMapped * 0.7, audioCtx.currentTime, timeConstant);
+                
+                // Update UI Delay feedback slider / display
+                document.getElementById('delay-val').innerText = (delayMapped * 0.7).toFixed(2);
+                document.getElementById('delay-time-slider').value = delayMapped * 0.7;
+                document.getElementById('hud-volume').innerText = `Volume: ${Math.round(volMapped * 100)}%`;
+            } else {
+                // If volume hand disappears, smoothly mute the audio immediately
+                volumeNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+                document.getElementById('hud-volume').innerText = `Volume: 0%`;
+            }
+
+            // Handle Pitch & Resonance Filter Control (Right Hand)
+            if (pitchHand) {
+                // X-coordinate controls Pitch (Left to Right = low to high pitch)
+                // Invert because camera is mirrored
+                const pitchX = 1.0 - pitchHand.x; 
+                
+                // Calculate raw frequency using exponential frequency curve (more natural musical steps)
+                let rawFreq = FREQ_MIN * Math.pow(FREQ_MAX / FREQ_MIN, pitchX);
+                rawFreq = Math.max(FREQ_MIN, Math.min(FREQ_MAX, rawFreq));
+
+                // Constrain raw frequency to selected Musical Scale
+                const snappedFreq = snapToScale(rawFreq, currentScale);
+                targetFreq = snappedFreq;
+
+                // Tone control (Filter Cutoff) determined by Y coordinate of Pitch hand (higher hand = brighter sound)
+                const toneY = 1.0 - pitchHand.y;
+                const filterCutoff = 150 + (toneY * 4000); // ranges from warm 150Hz to bright 4150Hz
+
+                // Feed frequency/vibrato adjustments
+                const finalFreq = applyVibrato(targetFreq);
+
+                const timeConstant = glideSpeed / 1000;
+                mainOsc.frequency.setTargetAtTime(finalFreq, audioCtx.currentTime, timeConstant);
+                filterNode.frequency.setTargetAtTime(filterCutoff, audioCtx.currentTime, timeConstant);
+
+                // Update text indicators
+                const noteInfo = getNoteNameFromFreq(finalFreq);
+                document.getElementById('hud-frequency').innerText = `${Math.round(finalFreq)} Hz`;
+                document.getElementById('hud-note').innerText = `Note: ${noteInfo}`;
+                document.getElementById('hud-cutoff').innerText = `Tone Cutoff: ${Math.round(filterCutoff)}Hz`;
+            }
+        }
+
+        // Apply slight analog style warm vibrato based on slider value
+        function applyVibrato(frequency) {
+            if (vibratoAmount === 0) return frequency;
+            
+            // Generate high speed frequency vibration
+            const speed = 7; // speed in Hz of the shake
+            const wave = Math.sin(audioCtx.currentTime * Math.PI * 2 * speed);
+            
+            // Shift pitch dynamically based on depth setting
+            const depth = (vibratoAmount * 0.015) * frequency; 
+            return frequency + (wave * depth);
+        }
+
+        // Snaps arbitrary Hz to structural notes inside a given scale
+        function snapToScale(freq, scaleName) {
+            // 1. Calculate MIDI note index
+            const midiNote = 69 + 12 * Math.log2(freq / 440);
+            const roundedMidi = Math.round(midiNote);
+            
+            // 2. Identify chromatic scale mapping
+            const activeScaleIndices = SCALES[scaleName];
+            
+            // Find closest matching note in active scale
+            let bestDiff = Infinity;
+            let snappedMidi = roundedMidi;
+            
+            // Search around the current pitch range to find valid scale degrees
+            for (let offset = -12; offset <= 12; offset++) {
+                const targetMidi = roundedMidi + offset;
+                const noteValue = targetMidi % 12;
+                const positiveNoteValue = noteValue < 0 ? noteValue + 12 : noteValue;
+                
+                if (activeScaleIndices.includes(positiveNoteValue)) {
+                    const diff = Math.abs(midiNote - targetMidi);
+                    if (diff < bestDiff) {
+                        bestDiff = diff;
+                        snappedMidi = targetMidi;
+                    }
+                }
+            }
+
+            // Convert MIDI back to Frequency
+            return 440 * Math.pow(2, (snappedMidi - 69) / 12);
+        }
+
+        function getNoteNameFromFreq(freq) {
+            const midiNote = Math.round(69 + 12 * Math.log2(freq / 440));
+            const noteIndex = (midiNote % 12 + 12) % 12;
+            const octave = Math.floor(midiNote / 12) - 1;
+            return `${NOTE_NAMES[noteIndex]}${octave}`;
+        }
+
+        // ----------------- HAND TRACKING ENGINE -----------------
+        function startTracking() {
+            startBtn.classList.add('hidden');
+            loadingSpinner.classList.remove('hidden');
+
+            mediaPipeHands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            mediaPipeHands.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.65,
+                minTrackingConfidence: 0.65
+            });
+
+            mediaPipeHands.onResults(onHandResults);
+
+            cameraUtils = new Camera(videoElement, {
+                onFrame: async () => {
+                    await mediaPipeHands.send({ image: videoElement });
+                },
+                width: 640,
+                height: 480
+            });
+
+            cameraUtils.start()
+                .then(() => {
+                    isSynthActive = true;
+                    initAudio();
+                    setupOverlay.classList.add('pointer-events-none', 'opacity-0');
+                    playbackHud.classList.remove('opacity-0');
+                    statusIndicator.innerHTML = `
+                        <span class="h-2 w-2 rounded-full bg-emerald-500 animate-ping"></span>
+                        SYNTH LIVE
+                    `;
+                    statusIndicator.classList.remove('text-slate-400');
+                    statusIndicator.classList.add('text-emerald-400', 'border-emerald-500/30');
+                    
+                    // Trigger sound loop
+                    renderSoundWaves();
+                })
+                .catch(err => {
+                    console.error("Camera Initialization Failed", err);
+                    alert("Unable to open camera. Please ensure permissions are granted and camera is not used by another program.");
+                    loadingSpinner.classList.add('hidden');
+                    startBtn.classList.remove('hidden');
+                });
+        }
+
+        // Handle calculated hand tracking results
+        function onHandResults(results) {
+            // Resize drawing canvas to fit parent dimensions dynamically
+            const parentWidth = canvas.parentElement.clientWidth;
+            const parentHeight = canvas.parentElement.clientHeight;
+            if (canvas.width !== parentWidth || canvas.height !== parentHeight) {
+                canvas.width = parentWidth;
+                canvas.height = parentHeight;
+            }
+
+            // Clear visual frame
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. Draw Video input frame (mirrored)
+            ctx.save();
+            ctx.translate(canvas.width, 0);
+            ctx.scale(-1, 1);
+            if (results.image) {
+                ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+            }
+            ctx.restore();
+
+            // Render interactive tuning grid over camera output
+            drawTuningGrid();
+
+            let leftHandData = null;
+            let rightHandData = null;
+
+            if (results.multiHandLandmarks && results.multiHandedness) {
+                // Hide missing alert
+                noHandAlert.classList.add('opacity-0');
+
+                for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+                    const landmarks = results.multiHandLandmarks[i];
+                    const label = results.multiHandedness[i].label; // "Left" or "Right"
+                    
+                    // MediaPipe handedness tracks raw physical left/right hands. 
+                    // Due to camera mirroring, we assign user logic accordingly.
+                    if (label === 'Left') {
+                        // Mapped as Left Hand (Volume/Echo Controls)
+                        leftHandData = landmarks[9]; // Middle finger MCP knuckle for central pointer tracking
+                        drawHandMesh(landmarks, 'fuchsia');
+                        drawFloatingAura(landmarks[9], 'fuchsia', 'LEFT: VOLUME / ECHO');
+                    } else if (label === 'Right') {
+                        // Mapped as Right Hand (Pitch/Timbre Controls)
+                        rightHandData = landmarks[9]; // Middle finger MCP
+                        drawHandMesh(landmarks, 'cyan');
+                        drawFloatingAura(landmarks[9], 'cyan', 'RIGHT: PITCH / TONE');
+                    }
+                }
+            } else {
+                // Show floating hand missing prompt
+                noHandAlert.classList.remove('opacity-0');
+            }
+
+            // Send tracking vectors to Web Audio synth
+            updateSynthParams(rightHandData, leftHandData);
+        }
+
+        // ----------------- VISUAL RENDERING ROUTINES -----------------
+        function drawTuningGrid() {
+            // Draw a subtle, neat pitch horizontal step guide for the right side of the screen
+            const lines = 12;
+            ctx.strokeStyle = 'rgba(6, 182, 212, 0.08)';
+            ctx.lineWidth = 1;
+            
+            // Draw vertical scale blocks for visual pitch guidance
+            for (let i = 0; i < lines; i++) {
+                const x = (canvas.width / lines) * i;
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+
+                // Small grid labels on bottom
+                if (i % 2 === 0) {
+                    ctx.fillStyle = 'rgba(6, 182, 212, 0.25)';
+                    ctx.font = '10px Orbitron';
+                    ctx.fillText('•', x + 5, canvas.height - 10);
+                }
+            }
+
+            // Subtle indicator dividing left side and right side
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+            ctx.setLineDash([5, 10]);
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+            ctx.setLineDash([]); // Reset
+        }
+
+        function drawHandMesh(landmarks, colorTheme) {
+            const primaryColor = colorTheme === 'cyan' ? '#06b6d4' : '#d946ef';
+            const secondaryColor = colorTheme === 'cyan' ? 'rgba(6, 182, 212, 0.4)' : 'rgba(217, 70, 239, 0.4)';
+
+            // Draw connecting lines between joints
+            ctx.strokeStyle = secondaryColor;
+            ctx.lineWidth = 3;
+
+            const fingerConnections = [
+                [0, 1, 2, 3, 4],       // Thumb
+                [0, 5, 6, 7, 8],       // Index
+                [9, 10, 11, 12],       // Middle
+                [13, 14, 15, 16],      // Ring
+                [0, 17, 18, 19, 20],   // Pinky
+                [5, 9, 13, 17]         // Palm base connection
+            ];
+
+            fingerConnections.forEach(chain => {
+                ctx.beginPath();
+                for (let i = 0; i < chain.length; i++) {
+                    const idx = chain[i];
+                    // Coordinates normalized, need scaling to canvas, and mirror flip
+                    const x = (1.0 - landmarks[idx].x) * canvas.width;
+                    const y = landmarks[idx].y * canvas.height;
+
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+            });
+
+            // Draw glowing circles on tracked joint points
+            landmarks.forEach((point, index) => {
+                const x = (1.0 - point.x) * canvas.width;
+                const y = point.y * canvas.height;
+
+                ctx.beginPath();
+                ctx.arc(x, y, index % 4 === 0 ? 6 : 4, 0, Math.PI * 2);
+                ctx.fillStyle = primaryColor;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = primaryColor;
+                ctx.fill();
+                ctx.shadowBlur = 0; // Reset shadow
+            });
+        }
+
+        // Draw dynamic interactive hovering info tags over the user hands
+        function drawFloatingAura(knucklePoint, colorTheme, textLabel) {
+            const primaryColor = colorTheme === 'cyan' ? '#06b6d4' : '#d946ef';
+            const x = (1.0 - knucklePoint.x) * canvas.width;
+            const y = knucklePoint.y * canvas.height;
+
+            // Draw glowing pulsing surrounding target ring
+            const pulse = 15 + Math.sin(Date.now() / 150) * 5;
+            ctx.strokeStyle = primaryColor;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(x, y, pulse, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Label text background plate
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.strokeStyle = primaryColor;
+            ctx.lineWidth = 1;
+            
+            const boxW = 150;
+            const boxH = 26;
+            const boxX = x - boxW / 2;
+            const boxY = y - 45;
+
+            // Rounded plate boundary
+            ctx.beginPath();
+            ctx.roundRect(boxX, boxY, boxW, boxH, 6);
+            ctx.fill();
+            ctx.stroke();
+
+            // Text Label
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 9px Orbitron';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(textLabel, x, boxY + boxH / 2);
+        }
+
+        // ----------------- SYNTH OSCILLOSCOPE GRAPH -----------------
+        function renderSoundWaves() {
+            requestAnimationFrame(renderSoundWaves);
+            if (!analyser || !isSynthActive) return;
+
+            const bufferLength = analyser.frequencyBinCount;
+            const dataArray = new Uint8Array(bufferLength);
+            analyser.getByteTimeDomainData(dataArray);
+
+            oscCtx.fillStyle = 'rgba(3, 7, 18, 0.3)'; // trails effect
+            oscCtx.fillRect(0, 0, oscCanvas.width, oscCanvas.height);
+
+            // Set drawing lines color
+            oscCtx.lineWidth = 2.5;
+            
+            // Render glowing neon gradient matching selected wave style
+            const grad = oscCtx.createLinearGradient(0, 0, oscCanvas.width, 0);
+            grad.addColorStop(0, '#06b6d4');
+            grad.addColorStop(0.5, '#d946ef');
+            grad.addColorStop(1, '#059669');
+            
+            oscCtx.strokeStyle = grad;
+            oscCtx.shadowBlur = 6;
+            oscCtx.shadowColor = 'rgba(6, 182, 212, 0.6)';
+
+            oscCtx.beginPath();
+            const sliceWidth = oscCanvas.width * 1.0 / bufferLength;
+            let x = 0;
+
+            for (let i = 0; i < bufferLength; i++) {
+                const v = dataArray[i] / 128.0;
+                const y = v * oscCanvas.height / 2;
+
+                if (i === 0) {
+                    oscCtx.moveTo(x, y);
+                } else {
+                    oscCtx.lineTo(x, y);
+                }
+
+                x += sliceWidth;
+            }
+
+            oscCtx.lineTo(oscCanvas.width, oscCanvas.height / 2);
+            oscCtx.stroke();
+            oscCtx.shadowBlur = 0; // Reset
+        }
+
+        function initOscilloscopeResize() {
+            const resize = () => {
+                oscCanvas.width = oscCanvas.parentElement.clientWidth;
+                oscCanvas.height = oscCanvas.parentElement.clientHeight;
+            };
+            window.addEventListener('resize', resize);
+            resize();
+        }
+
+        // ----------------- EVENT INITIALIZERS -----------------
+        function initUIListeners() {
+            // Trigger start theremin sequence
+            startBtn.addEventListener('click', startTracking);
+
+            // Control sliders
+            const delaySlider = document.getElementById('delay-time-slider');
+            delaySlider.addEventListener('input', (e) => {
+                const val = parseFloat(e.target.value);
+                delayFeedbackAmount = val;
+                document.getElementById('delay-val').innerText = `${val.toFixed(1)}s`;
+                if (feedbackNode) {
+                    feedbackNode.gain.setValueAtTime(val, audioCtx.currentTime);
+                }
+            });
+
+            const filterQSlider = document.getElementById('filter-q-slider');
+            filterQSlider.addEventListener('input', (e) => {
+                const val = parseFloat(e.target.value);
+                filterQ = val;
+                document.getElementById('filter-q-val').innerText = val.toFixed(1);
+                if (filterNode) {
+                    filterNode.Q.setValueAtTime(val, audioCtx.currentTime);
+                }
+            });
+
+            const glideSlider = document.getElementById('glide-slider');
+            glideSlider.addEventListener('input', (e) => {
+                const val = parseInt(e.target.value);
+                glideSpeed = val;
+                document.getElementById('glide-val').innerText = `${val}ms`;
+            });
+
+            const vibratoSlider = document.getElementById('vibrato-slider');
+            vibratoSlider.addEventListener('input', (e) => {
+                const val = parseFloat(e.target.value);
+                vibratoAmount = val;
+                let desc = "None";
+                if (val > 0 && val <= 3) desc = "Low";
+                else if (val > 3 && val <= 7) desc = "Medium";
+                else if (val > 7) desc = "Rich";
+                document.getElementById('vibrato-val').innerText = desc;
+            });
+
+            // Master Volume Safety Limiter
+            const masterVolSlider = document.getElementById('master-gain');
+            masterVolSlider.addEventListener('input', (e) => {
+                masterGainLimit = parseFloat(e.target.value);
+            });
+
+            // Waveform Selector Buttons
+            const waveBtns = document.querySelectorAll('.wave-btn');
+            waveBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    waveBtns.forEach(b => {
+                        b.classList.remove('active', 'border-cyan-500', 'bg-cyan-950/20', 'text-cyan-400');
+                        b.classList.add('border-slate-800', 'bg-slate-900/50', 'text-slate-400');
+                    });
+                    
+                    btn.classList.add('active', 'border-cyan-500', 'bg-cyan-950/20', 'text-cyan-400');
+                    btn.classList.remove('border-slate-800', 'bg-slate-900/50', 'text-slate-400');
+                    
+                    selectedWave = btn.dataset.wave;
+                    if (mainOsc) {
+                        mainOsc.type = selectedWave;
+                    }
+
+                    // Update UI Wave indicator label
+                    document.getElementById('wave-mode-indicator').innerText = `${selectedWave} Wave Output`;
+                });
+            });
+
+            // Scale Tuning Dropdown
+            document.getElementById('scale-selector').addEventListener('change', (e) => {
+                currentScale = e.target.value;
+            });
+
+            // Instructions Modal Controls
+            const modal = document.getElementById('instructions-modal');
+            const showModal = () => {
+                modal.classList.remove('pointer-events-none', 'opacity-0');
+            };
+            const hideModal = () => {
+                modal.classList.add('pointer-events-none', 'opacity-0');
+            };
+
+            document.getElementById('help-btn').addEventListener('click', showModal);
+            document.getElementById('close-modal-btn').addEventListener('click', hideModal);
+            document.getElementById('modal-ack-btn').addEventListener('click', hideModal);
+        }
+    </script>
+</body>
+</html>
